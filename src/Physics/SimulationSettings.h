@@ -15,8 +15,8 @@ namespace LeashFramework::Physics {
     struct ActorBodySexSettings {
         ActorBodyCapsuleSettings spine{.offset = {0.0F, 3.0F, 0.0F}, .radius = 8.0F, .width = 10.0F};
         ActorBodyCapsuleSettings spine1{.offset = {0.0F, 5.0F, 5.0F}, .radius = 9.0F, .width = 6.0F};
-        ActorBodyCapsuleSettings spine2{.offset = {0.0F, 3.0F, 10.0F}, .radius = 10.0F, .width = 10.0F};
-        ActorBodyCapsuleSettings neck{.offset = {0.0F, 1.0F, 0.0F}, .radius = 3.0F, .width = 3.0F};
+        ActorBodyCapsuleSettings spine2{.offset = {0.0F, 3.0F, 7.0F}, .radius = 6.0F, .width = 10.0F, .height = 10.0F};
+        ActorBodyCapsuleSettings neck{.offset = {0.0F, 1.0F, 0.0F}, .radius = 3.0F, .width = 3.0F, .height = 8.0F};
     };
 
     struct ActorBodyBreastSettings {

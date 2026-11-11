@@ -54,7 +54,7 @@ namespace LeashFramework::UI {
         char parentBone[128]{"Leash1_0"};
         char leashBoneMatch[128]{"Leash1_1"};
         float minLength{100.0F};
-        float maxLength{200.0F};
+        float maxLength{150.0F};
         RE::NiPoint3 attachmentOffset{};
         bool holderOwnsLeash{};
         bool standaloneRope{true};
@@ -74,9 +74,18 @@ namespace LeashFramework::UI {
             .leashedAttachmentOffset = {0.0F, 7.5F, 0.6F},
             .parentBone = "Leash1_0",
             .leashBoneMatch = "Leash1_1",
-            .minLength = 200.0F,
-            .maxLength = 300.0F,
-            .persistent = true}};
+            .minLength = 150.0F,
+            .maxLength = 200.0F,
+            .persistent = true},
+            TestLeashPreset{.name = "Medium World Chain",
+                .standaloneRope = true,
+                .ropeModelPath = "Leash/world_chain.nif",
+                .leashedAttachmentBone = "NPC Neck [Neck]",
+                .leashedAttachmentOffset = {0.0F, 5.5F, 0.6F},
+                .leashBoneMatch = "Leash1_",
+                .minLength = 100.0F,
+                .maxLength = 150.0F,
+                .persistent = true}};
 
         struct glaze {
             using T = DebugSettings;
