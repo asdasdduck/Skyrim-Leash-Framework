@@ -35,7 +35,6 @@ namespace LeashFramework {
         [[nodiscard]] bool IsLeashHolder(RE::Actor* a_actor) const;
         [[nodiscard]] RE::Actor* GetLeashHolder(RE::Actor* a_leashed) const;
         [[nodiscard]] std::vector<RE::Actor*> GetLeashedActors(RE::Actor* a_holder) const;
-        [[nodiscard]] RE::NiAVObject* GetMeshRoot(RE::Actor* a_leashed) const;
         [[nodiscard]] float GetMinLength(RE::Actor* a_leashed) const;
         [[nodiscard]] float GetMaxLength(RE::Actor* a_leashed) const;
         [[nodiscard]] bool SetMinLength(RE::Actor* a_leashed, float a_length);

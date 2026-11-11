@@ -16,7 +16,6 @@ namespace LeashFramework {
         void Reset() override;
         void UpdateWorldBounds() override;
         [[nodiscard]] const RE::NiAVObject& GetPoseReference(std::size_t a_index) const override { return *_bones[a_index]; }
-        [[nodiscard]] RE::NiAVObject* GetRoot() const override { return _root.get(); }
 
     private:
         template <class... Args>

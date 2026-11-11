@@ -21,7 +21,6 @@ namespace LeashFramework {
         void Hide() override;
         void UpdateWorldBounds() override;
         [[nodiscard]] const RE::NiAVObject& GetPoseReference(std::size_t) const override { return *_attachment; }
-        [[nodiscard]] RE::NiAVObject* GetRoot() const override { return _root.get(); }
 
     private:
         // Transform relative to bone 0 in the loaded model

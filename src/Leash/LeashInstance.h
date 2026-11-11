@@ -35,7 +35,6 @@ namespace LeashFramework {
         LeashInstance(LeashDefinition a_definition, PullController& a_pullController, Recovery::ForcedRecoveryController& a_recoveryController, Animation::PullPoseController& a_pullPoseController);
 
         [[nodiscard]] const LeashDefinition& GetDefinition() const;
-        [[nodiscard]] RE::NiAVObject* GetMeshRoot() const;
         [[nodiscard]] bool BindMesh();
         void ResetBinding();
         void SetMinLength(float a_length) noexcept;

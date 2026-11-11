@@ -389,16 +389,6 @@ namespace LeashFramework {
         return actors;
     }
 
-    RE::NiAVObject* LeashManager::GetMeshRoot(RE::Actor* a_leashed) const {
-        if (!a_leashed) {
-            return nullptr;
-        }
-
-        const auto formID = a_leashed->GetFormID();
-        const auto leash = std::ranges::find_if(_leashes, [&](const auto& a_leash) { return a_leash->GetDefinition().leashedFormID == formID; });
-        return leash != _leashes.end() ? (*leash)->GetMeshRoot() : nullptr;
-    }
-
     float LeashManager::GetMinLength(RE::Actor* a_leashed) const {
         if (!a_leashed) {
             return -1.0F;

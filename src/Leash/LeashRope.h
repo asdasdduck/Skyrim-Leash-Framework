@@ -26,7 +26,6 @@ namespace LeashFramework {
         explicit LeashRope(const LeashDefinition& a_definition);
 
         [[nodiscard]] LeashSide GetRootSide() const noexcept { return _rootSide; }
-        [[nodiscard]] RE::NiAVObject* GetMeshRoot() const { return _mesh->GetRoot(); }
         [[nodiscard]] BindResult Bind(RE::Actor& a_owner) { return _mesh->Bind(a_owner); }
         // Releases the mesh binding, including a standalone clone parented into its cell
         void Unbind() { _mesh->Reset(); }

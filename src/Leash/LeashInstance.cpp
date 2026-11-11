@@ -36,8 +36,6 @@ namespace LeashFramework {
 
     const LeashDefinition& LeashInstance::GetDefinition() const { return _definition; }
 
-    RE::NiAVObject* LeashInstance::GetMeshRoot() const { return _rope.GetMeshRoot(); }
-
     bool LeashInstance::BindMesh() {
         const auto owner = _actors[_rope.GetRootSide()].get();
         return owner && _rope.Bind(*owner) != BindResult::kFailed;

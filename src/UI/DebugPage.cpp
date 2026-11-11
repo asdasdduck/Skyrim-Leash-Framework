@@ -25,6 +25,7 @@ namespace LeashFramework::UI::DebugPage {
     namespace {
         enum class DebugAnchorType : std::uint8_t { kRightHand, kLeftHand, kActorBone, kWorldPosition };
         enum class MeshSource : std::uint8_t { kLeashed, kHolder, kStandalone };
+        enum class SkeletonTarget : std::uint8_t { kLeashMesh, kLeasher, kLeashed };
 
         struct ActorOption {
             std::uint32_t formID{};
@@ -42,6 +43,7 @@ namespace LeashFramework::UI::DebugPage {
         constexpr std::string_view kSMPBoneMarker = "hdtSSEPhysics_";  // Used to help locate non-vanilla bones. Idc
         constexpr std::array kDebugAnchorLabels{"Right hand", "Left hand", "Actor bone", "World position"};
         constexpr std::array kMeshOwnerLabels{"Leashed actor", "Leasher", "Standalone NIF"};
+        constexpr std::array kSkeletonTargetLabels{"Leash mesh", "Leasher", "Leashed actor"};
         constexpr std::array kClosedHandLabels{"None", "Right", "Left"};
         constexpr std::array kFollowerLabels{"Leashed actor", "Leasher"};
 
@@ -61,6 +63,7 @@ namespace LeashFramework::UI::DebugPage {
         std::string skeletonDumpActor;
         char skeletonFilter[128]{};
         bool skeletonSkinnedOnly{true};
+        SkeletonTarget skeletonTarget{SkeletonTarget::kLeashMesh};
         constexpr std::uint32_t kNoPreset = UINT32_MAX;
         std::uint32_t selectedPreset{kNoPreset};
         char presetName[64]{};
@@ -292,7 +295,7 @@ namespace LeashFramework::UI::DebugPage {
             ImGuiMCP::PopID();
         }
 
-        void CollectSkinnedBonePointers(RE::NiAVObject& a_root, RE::NiNode& a_npcNode, std::unordered_set<RE::NiAVObject*>& a_visibleBones,
+        void CollectSkinnedBonePointers(RE::NiAVObject& a_root, RE::NiNode& a_npcNode, bool a_actorSkeleton, std::unordered_set<RE::NiAVObject*>& a_visibleBones,
             std::unordered_set<RE::NiAVObject*>& a_likelyCandidates) {
             std::unordered_set<RE::NiAVObject*> skinnedBones;
             RE::BSVisit::TraverseScenegraphGeometries(&a_root, [&](RE::BSGeometry* a_geometry) {
@@ -308,53 +311,80 @@ namespace LeashFramework::UI::DebugPage {
                 return RE::BSVisit::BSVisitControl::kContinue;
             });
 
-            const bool requireSMPMarker = !debugSettings.standaloneRope && ContainsSMPBone(a_npcNode);
+            const bool requireSMPMarker = a_actorSkeleton && ContainsSMPBone(a_npcNode);
             CollectVisibleBonePointers(a_npcNode, &a_npcNode, skinnedBones, requireSMPMarker, a_visibleBones, a_likelyCandidates);
+        }
+
+        void CaptureSkeleton(RE::NiAVObject& a_root, RE::NiNode& a_skeletonRoot, bool a_actorSkeleton, std::string a_label) {
+            std::unordered_set<RE::NiAVObject*> visibleBones{&a_skeletonRoot};
+            std::unordered_set<RE::NiAVObject*> likelyCandidates;
+            if (skeletonSkinnedOnly) {
+                CollectSkinnedBonePointers(a_root, a_skeletonRoot, a_actorSkeleton, visibleBones, likelyCandidates);
+            } else {
+                CollectAllNodePointers(a_skeletonRoot, visibleBones);
+            }
+
+            skeletonDumpActor = std::move(a_label);
+            std::size_t nodeCount{};
+            skeletonDump = CaptureVisibleSkeleton(a_skeletonRoot, visibleBones, likelyCandidates, nodeCount);
+            status = Locale::Format("Displayed {0} skeleton node(s) for {1}.", nodeCount, skeletonDumpActor);
+        }
+
+        void DumpStandaloneSkeleton() {
+            const std::string modelPath{debugSettings.ropeModelPath};
+            RE::NiPointer<RE::NiNode> model;
+            const RE::BSModelDB::DBTraits::ArgsType args{};
+            if (modelPath.empty() || RE::BSModelDB::Demand(modelPath.c_str(), model, args) != RE::BSResource::ErrorCode::kNone || !model) {
+                status = Locale::Format("Could not load rope NIF '{0}'. Check the path in Test leash.", modelPath);
+                return;
+            }
+            CaptureSkeleton(*model, *model, false, Locale::Format("Rope NIF {0}", modelPath));
         }
 
         void DumpSelectedSkeleton() {
             skeletonDump.clear();
             skeletonDumpActor.clear();
-            const auto meshOwnerFormID = debugSettings.holderOwnsLeash ? selectedHolder : selectedLeashed;
-            auto* actor = RE::TESForm::LookupByID<RE::Actor>(meshOwnerFormID);
+            if (skeletonTarget == SkeletonTarget::kLeashMesh && debugSettings.standaloneRope) {
+                DumpStandaloneSkeleton();
+                return;
+            }
+
+            const auto holderSkeleton = skeletonTarget == SkeletonTarget::kLeasher || (skeletonTarget == SkeletonTarget::kLeashMesh && debugSettings.holderOwnsLeash);
+            auto* actor = RE::TESForm::LookupByID<RE::Actor>(holderSkeleton ? selectedHolder : selectedLeashed);
             if (!actor) {
-                status = Locale::Text("Select an available physical leash owner before dumping the skeleton.");
+                status = Locale::Text("Select an available actor before capturing its skeleton.");
                 return;
             }
 
-            auto* root = debugSettings.standaloneRope ? LeashManager::GetSingleton().GetMeshRoot(actor) : actor->Get3D(false);
+            auto* root = actor->Get3D(false);
             if (!root) {
-                status = debugSettings.standaloneRope ? Locale::Text("Apply a standalone test leash before inspecting its rope skeleton.") :
-                    Locale::Format("{0} has no loaded third-person skeleton.", DescribeActor(actor));
+                status = Locale::Format("{0} has no loaded third-person skeleton.", DescribeActor(actor));
                 return;
             }
 
-            auto* npcObject = debugSettings.standaloneRope ? root : root->GetObjectByName(RE::BSFixedString("NPC"));
+            auto* npcObject = root->GetObjectByName(RE::BSFixedString("NPC"));
             auto* npcNode = npcObject ? npcObject->AsNode() : nullptr;
             if (!npcNode) {
                 status = Locale::Format("{0} has no loaded NPC skeleton node.", DescribeActor(actor));
                 return;
             }
 
-            std::unordered_set<RE::NiAVObject*> visibleBones{npcNode};
-            std::unordered_set<RE::NiAVObject*> likelyCandidates;
-            if (skeletonSkinnedOnly) {
-                CollectSkinnedBonePointers(*root, *npcNode, visibleBones, likelyCandidates);
-            } else {
-                CollectAllNodePointers(*npcNode, visibleBones);
-            }
-
-            skeletonDumpActor = debugSettings.standaloneRope ? Locale::Format("Standalone rope for {0}", DescribeActor(actor)) : DescribeActor(actor);
-            std::size_t nodeCount{};
-            skeletonDump = CaptureVisibleSkeleton(*npcNode, visibleBones, likelyCandidates, nodeCount);
-            status = Locale::Format("Displayed {0} skeleton node(s) for {1}.", nodeCount, skeletonDumpActor);
+            CaptureSkeleton(*root, *npcNode, true, DescribeActor(actor));
         }
 
         void RenderSkeletonDumper() {
-            MenuLayout::Panel("Skeleton inspector", "Inspect skinned bones on the physical leash owner. The configured parent and matching rope bones are highlighted.", [] {
-                if (MenuLayout::Toggle("Skinned bones only", skeletonSkinnedOnly,
-                        "Show only bones used by skinned geometry. When the skeleton has SMP physics bones, only those are shown. Turn off to show every node.") &&
-                    !skeletonDump.empty()) {
+            MenuLayout::Panel("Skeleton inspector", "Inspect skinned bones on the leash mesh or either actor. The configured parent and matching rope bones are highlighted.", [] {
+                auto target = static_cast<int>(skeletonTarget);
+                std::array<const char*, kSkeletonTargetLabels.size()> targetLabels;
+                std::ranges::transform(kSkeletonTargetLabels, targetLabels.begin(), [](const char* a_label) { return Locale::Text(a_label); });
+                ImGuiMCP::SetNextItemWidth(ImGuiMCP::GetFontSize() * 10.0F);
+                bool recapture = ImGuiMCP::Combo("##SkeletonTarget", &target, targetLabels.data(), static_cast<int>(targetLabels.size()));
+                MenuLayout::Help("Leash mesh follows the physical leash owner: the standalone NIF, or the actor wearing the rope.");
+                skeletonTarget = static_cast<SkeletonTarget>(target);
+                ImGuiMCP::SameLine();
+                recapture |= MenuLayout::Toggle("Skinned bones only", skeletonSkinnedOnly,
+                    "Show only bones used by skinned geometry. When the skeleton has SMP physics bones, only those are shown. Turn off to show every node.");
+                if (recapture && !skeletonDump.empty()) {
                     DumpSelectedSkeleton();
                 }
                 if (skeletonDump.empty()) {
@@ -376,7 +406,7 @@ namespace LeashFramework::UI::DebugPage {
                     }
                 }
                 ImGuiMCP::EndChild();
-            }, DumpSelectedSkeleton, "Capture skeleton", "Refresh the snapshot from the selected physical leash owner's loaded skeleton.");
+            }, DumpSelectedSkeleton, "Capture skeleton", "Refresh the snapshot from the selected skeleton.");
         }
 
         std::string DescribeArmor(RE::TESObjectARMO* a_armor) {

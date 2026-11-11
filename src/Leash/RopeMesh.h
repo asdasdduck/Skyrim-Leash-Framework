@@ -30,7 +30,6 @@ namespace LeashFramework {
         virtual void UpdateWorldBounds() = 0;
         // The actor node whose procedural lean moves bone a_index.
         [[nodiscard]] virtual const RE::NiAVObject& GetPoseReference(std::size_t a_index) const = 0;
-        [[nodiscard]] virtual RE::NiAVObject* GetRoot() const = 0;
         [[nodiscard]] const Bones& GetBones() const { return _bones; }
 
     protected:
