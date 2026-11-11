@@ -16,7 +16,6 @@ namespace LeashFramework::Physics {
         constexpr std::array<std::string_view, 4> kBoneNames{"NPC Spine [Spn0]", "NPC Spine1 [Spn1]", "NPC Spine2 [Spn2]", "NPC Neck [Neck]"};
         constexpr std::string_view kLeftBreastBone = "L Breast01";
         constexpr std::string_view kRightBreastBone = "R Breast01";
-        constexpr float kMinimumBoneSpan = 0.01F;
         constexpr float kMinimumQueryRadius = 0.01F;
         constexpr float kMinimumShapeRadius = 0.5F;
         constexpr float kDirectionEpsilon = 0.0001F;
@@ -32,8 +31,6 @@ namespace LeashFramework::Physics {
         [[nodiscard]] RE::NiPoint3 Minimum(const RE::NiPoint3& a_left, const RE::NiPoint3& a_right) { return {(std::min)(a_left.x, a_right.x), (std::min)(a_left.y, a_right.y), (std::min)(a_left.z, a_right.z)}; }
 
         [[nodiscard]] RE::NiPoint3 Maximum(const RE::NiPoint3& a_left, const RE::NiPoint3& a_right) { return {(std::max)(a_left.x, a_right.x), (std::max)(a_left.y, a_right.y), (std::max)(a_left.z, a_right.z)}; }
-
-        [[nodiscard]] RE::NiPoint3 Interpolate(const RE::NiPoint3& a_previous, const RE::NiPoint3& a_current, float a_fraction) { return a_previous + (a_current - a_previous) * a_fraction; }
 
         [[nodiscard]] bool IsPreferred(std::span<const ActorBodyCollision::ShapeKey> a_preferredShapes, const ActorBodyCollision::ShapeKey& a_shape) {
             return std::ranges::find(a_preferredShapes, a_shape) != a_preferredShapes.end();
@@ -114,6 +111,43 @@ namespace LeashFramework::Physics {
                 }
             }
         }
+
+        void AddDebugShape(std::vector<UI::DebugOverlay::WorldLine>& a_lines, const ActorShapeSweep::Shape& a_shape) {
+            const auto& center = a_shape.center;
+            const auto radius = a_shape.radius;
+            auto widthDirection = a_shape.halfWidth;
+            auto faceNormal = a_shape.halfWidth.Cross(a_shape.halfHeight);
+            if (widthDirection.Unitize() <= kDirectionEpsilon) {
+                AddDebugCapsule(a_lines, center - a_shape.halfHeight, center + a_shape.halfHeight, radius);
+                return;
+            }
+            if (faceNormal.Unitize() <= kDirectionEpsilon) {
+                AddDebugCapsule(a_lines, center - a_shape.halfWidth, center + a_shape.halfWidth, radius);
+                return;
+            }
+            AddDebugCapsule(a_lines, center - a_shape.halfWidth - a_shape.halfHeight, center + a_shape.halfWidth - a_shape.halfHeight, radius);
+            AddDebugCapsule(a_lines, center - a_shape.halfWidth + a_shape.halfHeight, center + a_shape.halfWidth + a_shape.halfHeight, radius);
+            for (const auto side : {-1.0F, 1.0F}) {
+                const auto edgeCenter = center + a_shape.halfWidth * side;
+                for (const auto& offset : {faceNormal * radius, faceNormal * -radius, widthDirection * (radius * side)}) {
+                    AddDebugLine(a_lines, edgeCenter + offset - a_shape.halfHeight, edgeCenter + offset + a_shape.halfHeight);
+                }
+            }
+        }
+
+        [[nodiscard]] RE::NiPoint3 GetFallbackNormal(const ActorShapeSweep::Shape& a_shape) {
+            auto normal = a_shape.halfWidth.Cross(a_shape.halfHeight);
+            if (normal.Unitize() > kDirectionEpsilon) {
+                return normal;
+            }
+            const auto& axis = a_shape.halfWidth.SqrLength() > 0.0F ? a_shape.halfWidth : a_shape.halfHeight;
+            normal = axis.Cross({0.0F, 0.0F, 1.0F});
+            if (normal.Unitize() > kDirectionEpsilon) {
+                return normal;
+            }
+            normal = axis.Cross({1.0F, 0.0F, 0.0F});
+            return normal.Unitize() > kDirectionEpsilon ? normal : RE::NiPoint3{0.0F, 1.0F, 0.0F};
+        }
     }  // namespace
 
     void ActorBodyCollision::Update(const ActorBodyCollisionSettings& a_settings) {
@@ -157,12 +191,10 @@ namespace LeashFramework::Physics {
             }
             const auto& body = _bodies[actor.bodyIndex];
             for (std::size_t index = 0; index < body.capsuleCount; ++index) {
-                const auto& capsule = body.capsules[index];
-                AddDebugCapsule(lines, capsule.start, capsule.end, capsule.radius);
+                AddDebugShape(lines, body.capsules[index]);
             }
             for (std::size_t index = 0; index < body.sphereCount; ++index) {
-                const auto& sphere = body.spheres[index];
-                AddDebugSphere(lines, sphere.center, sphere.radius);
+                AddDebugSphere(lines, body.spheres[index].center, body.spheres[index].radius);
             }
         }
         if (lines.empty()) {
@@ -189,33 +221,22 @@ namespace LeashFramework::Physics {
         std::optional<Hit> preferredResult;
 
         const auto consider = [&](const ActorShapeSweep::Shape& a_previous, const ActorShapeSweep::Shape& a_current, const ShapeKey& a_shape) {
-            const auto start = Interpolate(a_previous.start - a_position, a_current.start - a_position, interpolation);
-            const auto end = Interpolate(a_previous.end - a_position, a_current.end - a_position, interpolation);
-            const auto shapeRadius = std::lerp(a_previous.radius, a_current.radius, interpolation);
-            const auto segment = end - start;
-            const auto segmentLengthSquared = ActorShapeSweep::Dot(segment, segment);
-            const auto segmentFraction = segmentLengthSquared > kMinimumBoneSpan * kMinimumBoneSpan ? static_cast<float>(std::clamp(-ActorShapeSweep::Dot(start, segment) / segmentLengthSquared, 0.0, 1.0)) : 0.0F;
-            const auto closestPoint = start + segment * segmentFraction;
-            auto normal = -closestPoint;
+            auto previous = a_previous;
+            auto current = a_current;
+            previous.center -= a_position;
+            current.center -= a_position;
+            const auto shape = ActorShapeSweep::Interpolate(previous, current, interpolation);
+            const auto closest = ActorShapeSweep::FindClosestPoint(shape);
+            auto normal = -closest.position;
             const auto distance = normal.Length();
-            const auto combinedRadius = queryRadius + shapeRadius;
+            const auto combinedRadius = queryRadius + shape.radius;
             if (distance >= combinedRadius + a_contactDistance) {
                 return;
             }
-            if (distance > kDirectionEpsilon) {
-                normal /= distance;
-            } else {
-                normal = segment.Cross({0.0F, 0.0F, 1.0F});
-                if (normal.Unitize() <= kDirectionEpsilon) {
-                    normal = segment.Cross({1.0F, 0.0F, 0.0F});
-                    if (normal.Unitize() <= kDirectionEpsilon) {
-                        normal = {0.0F, 1.0F, 0.0F};
-                    }
-                }
-            }
+            normal = distance > kDirectionEpsilon ? normal / distance : GetFallbackNormal(shape);
 
             const auto penetration = combinedRadius - distance;
-            const auto surfaceDisplacement = Interpolate(a_current.start - a_previous.start, a_current.end - a_previous.end, segmentFraction) + normal * (a_current.radius - a_previous.radius);
+            const auto surfaceDisplacement = ActorShapeSweep::SurfaceDisplacement(a_previous, a_current, closest.width, closest.height, normal);
             const Hit hit{.shape = a_shape, .normal = normal, .surfaceDisplacement = surfaceDisplacement, .penetration = penetration};
             if (!result || penetration > result->penetration) {
                 result = hit;
@@ -246,15 +267,12 @@ namespace LeashFramework::Physics {
             for (std::size_t index = 0; index < body->capsuleCount; ++index) {
                 const auto& capsule = body->capsules[index];
                 const auto* previous = previousBody && index < previousBody->capsuleCount ? std::addressof(previousBody->capsules[index]) : nullptr;
-                const auto& old = previous ? *previous : capsule;
-                consider({old.start, old.end, old.radius}, {capsule.start, capsule.end, capsule.radius}, {.actorFormID = actor.formID, .shapeIndex = static_cast<std::uint8_t>(index)});
+                consider(previous ? *previous : capsule, capsule, {.actorFormID = actor.formID, .shapeIndex = static_cast<std::uint8_t>(index)});
             }
             for (std::size_t index = 0; index < body->sphereCount; ++index) {
                 const auto& sphere = body->spheres[index];
                 const auto* previous = previousBody && index < previousBody->sphereCount ? std::addressof(previousBody->spheres[index]) : nullptr;
-                const auto& old = previous ? *previous : sphere;
-                consider({old.center, old.center, old.radius}, {sphere.center, sphere.center, sphere.radius},
-                    {.actorFormID = actor.formID, .shapeIndex = static_cast<std::uint8_t>(Body::kMaximumCapsules + index)});
+                consider(previous ? *previous : sphere, sphere, {.actorFormID = actor.formID, .shapeIndex = static_cast<std::uint8_t>(Body::kMaximumCapsules + index)});
             }
         }
         if (result && preferredResult && (preferredResult->penetration > 0.0F || result->penetration <= 0.0F) && result->penetration - preferredResult->penetration <= kPrimitiveSwitchDistance) {
@@ -275,17 +293,14 @@ namespace LeashFramework::Physics {
         std::optional<Hit> result;
 
         const auto consider = [&](const ActorShapeSweep::Shape& a_previous, const ActorShapeSweep::Shape& a_current, const ShapeKey& a_shape) {
-            const auto previousStart = a_previous.start - a_from;
-            const auto previousEnd = a_previous.end - a_from;
-            const auto currentStart = a_current.start - a_from;
-            const auto currentEnd = a_current.end - a_from;
-            const ActorShapeSweep::Shape previous{Interpolate(previousStart, currentStart, startInterpolation), Interpolate(previousEnd, currentEnd, startInterpolation),
-                std::lerp(a_previous.radius, a_current.radius, startInterpolation)};
-            const ActorShapeSweep::Shape current{Interpolate(previousStart, currentStart, endInterpolation), Interpolate(previousEnd, currentEnd, endInterpolation),
-                std::lerp(a_previous.radius, a_current.radius, endInterpolation)};
-            const auto hit = ActorShapeSweep::Cast({}, a_to - a_from, queryRadius, previous, current);
+            auto previous = a_previous;
+            auto current = a_current;
+            previous.center -= a_from;
+            current.center -= a_from;
+            const auto hit = ActorShapeSweep::Cast({}, a_to - a_from, queryRadius, ActorShapeSweep::Interpolate(previous, current, startInterpolation),
+                ActorShapeSweep::Interpolate(previous, current, endInterpolation));
             if (hit && (!result || hit->fraction < result->fraction)) {
-                const auto surfaceDisplacement = Interpolate(a_current.start - a_previous.start, a_current.end - a_previous.end, hit->axisFraction) + hit->normal * (a_current.radius - a_previous.radius);
+                const auto surfaceDisplacement = ActorShapeSweep::SurfaceDisplacement(a_previous, a_current, hit->width, hit->height, hit->normal);
                 result = Hit{.shape = a_shape, .normal = hit->normal, .surfaceDisplacement = surfaceDisplacement, .fraction = hit->fraction};
             }
         };
@@ -310,15 +325,11 @@ namespace LeashFramework::Physics {
             }
             for (std::size_t index = 0; index < body->capsuleCount; ++index) {
                 const auto& capsule = body->capsules[index];
-                const auto& previous = previousBody ? previousBody->capsules[index] : capsule;
-                consider({previous.start, previous.end, previous.radius}, {capsule.start, capsule.end, capsule.radius},
-                    {.actorFormID = actor.formID, .shapeIndex = static_cast<std::uint8_t>(index)});
+                consider(previousBody ? previousBody->capsules[index] : capsule, capsule, {.actorFormID = actor.formID, .shapeIndex = static_cast<std::uint8_t>(index)});
             }
             for (std::size_t index = 0; index < body->sphereCount; ++index) {
                 const auto& sphere = body->spheres[index];
-                const auto& previous = previousBody ? previousBody->spheres[index] : sphere;
-                consider({previous.center, previous.center, previous.radius}, {sphere.center, sphere.center, sphere.radius},
-                    {.actorFormID = actor.formID, .shapeIndex = static_cast<std::uint8_t>(Body::kMaximumCapsules + index)});
+                consider(previousBody ? previousBody->spheres[index] : sphere, sphere, {.actorFormID = actor.formID, .shapeIndex = static_cast<std::uint8_t>(Body::kMaximumCapsules + index)});
             }
         }
         return result;
@@ -332,16 +343,24 @@ namespace LeashFramework::Physics {
         if (previous.capsuleCount != a_body.capsuleCount || previous.sphereCount != a_body.sphereCount) {
             return nullptr;
         }
-        const auto continuous = [](const RE::NiPoint3& a_previous, const RE::NiPoint3& a_current) {
-            return (a_current - a_previous).SqrLength() <= kMaximumInterpolatedMovement * kMaximumInterpolatedMovement;
+        const auto continuous = [](const ActorShapeSweep::Shape& a_previous, const ActorShapeSweep::Shape& a_current) {
+            for (const auto width : {-1.0F, 1.0F}) {
+                for (const auto height : {-1.0F, 1.0F}) {
+                    const auto movement = ActorShapeSweep::PointAt(a_current, width, height) - ActorShapeSweep::PointAt(a_previous, width, height);
+                    if (movement.SqrLength() > kMaximumInterpolatedMovement * kMaximumInterpolatedMovement) {
+                        return false;
+                    }
+                }
+            }
+            return true;
         };
         for (std::size_t index = 0; index < a_body.capsuleCount; ++index) {
-            if (!continuous(previous.capsules[index].start, a_body.capsules[index].start) || !continuous(previous.capsules[index].end, a_body.capsules[index].end)) {
+            if (!continuous(previous.capsules[index], a_body.capsules[index])) {
                 return nullptr;
             }
         }
         for (std::size_t index = 0; index < a_body.sphereCount; ++index) {
-            if (!continuous(previous.spheres[index].center, a_body.spheres[index].center)) {
+            if (!continuous(previous.spheres[index], a_body.spheres[index])) {
                 return nullptr;
             }
         }
@@ -446,26 +465,29 @@ namespace LeashFramework::Physics {
             }
         };
         const auto addCapsule = [&](Bone a_bone, const ActorBodyCapsuleSettings& a_shape) {
-            if (!IsFinite(a_shape.offset) || !std::isfinite(a_shape.radius) || !std::isfinite(a_shape.width)) {
+            if (!IsFinite(a_shape.offset) || !std::isfinite(a_shape.radius) || !std::isfinite(a_shape.width) || !std::isfinite(a_shape.height)) {
                 return;
             }
             const auto* bone = bones[static_cast<std::size_t>(a_bone)];
             const auto scale = std::abs(bone->world.scale);
-            auto axis = bone->world.rotate * RE::NiPoint3{1.0F, 0.0F, 0.0F};
-            if (!std::isfinite(scale) || axis.Unitize() <= kDirectionEpsilon) {
+            auto widthAxis = bone->world.rotate * RE::NiPoint3{1.0F, 0.0F, 0.0F};
+            auto heightAxis = bone->world.rotate * RE::NiPoint3{0.0F, 0.0F, 1.0F};
+            if (!std::isfinite(scale) || widthAxis.Unitize() <= kDirectionEpsilon || heightAxis.Unitize() <= kDirectionEpsilon) {
                 return;
             }
-            const auto center = bone->world * a_shape.offset;
-            const auto halfWidth = (std::max)(a_shape.width, 0.0F) * scale * 0.5F;
-            const auto radius = (std::max)(a_shape.radius * scale, kMinimumShapeRadius);
-            const auto start = center - axis * halfWidth;
-            const auto end = center + axis * halfWidth;
-            if (!IsFinite(start) || !IsFinite(end)) {
+            const ActorShapeSweep::Shape shape{.center = bone->world * a_shape.offset,
+                .halfWidth = widthAxis * ((std::max)(a_shape.width, 0.0F) * scale * 0.5F),
+                .halfHeight = heightAxis * ((std::max)(a_shape.height, 0.0F) * scale * 0.5F),
+                .radius = (std::max)(a_shape.radius * scale, kMinimumShapeRadius)};
+            if (!IsFinite(shape.center) || !IsFinite(shape.halfWidth) || !IsFinite(shape.halfHeight)) {
                 return;
             }
-            body.capsules[body.capsuleCount++] = {.start = start, .end = end, .radius = radius};
-            expandBounds(start, radius);
-            expandBounds(end, radius);
+            body.capsules[body.capsuleCount++] = shape;
+            for (const auto width : {-1.0F, 1.0F}) {
+                for (const auto height : {-1.0F, 1.0F}) {
+                    expandBounds(ActorShapeSweep::PointAt(shape, width, height), shape.radius);
+                }
+            }
         };
         const auto addSphere = [&](const RE::NiAVObject* a_bone, const ActorBodyBreastSettings& a_shape) {
             if (!a_bone || !IsFinite(a_bone->world.translate) || !IsFinite(a_shape.offset) || !std::isfinite(a_shape.radius)) {

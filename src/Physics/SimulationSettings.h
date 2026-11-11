@@ -9,6 +9,7 @@ namespace LeashFramework::Physics {
         RE::NiPoint3 offset{};
         float radius{};
         float width{};
+        float height{};
     };
 
     struct ActorBodySexSettings {

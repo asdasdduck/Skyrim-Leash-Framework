@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../PCH.h"
+#include "ActorShapeSweep.h"
 #include "SimulationSettings.h"
 
 namespace LeashFramework::Physics {
@@ -40,17 +41,6 @@ namespace LeashFramework::Physics {
     private:
         enum class Bone : std::size_t { kSpine, kSpine1, kSpine2, kNeck, kTotal };
 
-        struct Capsule {
-            RE::NiPoint3 start;
-            RE::NiPoint3 end;
-            float radius{};
-        };
-
-        struct Sphere {
-            RE::NiPoint3 center;
-            float radius{};
-        };
-
         struct Bounds {
             RE::NiPoint3 minimum;
             RE::NiPoint3 maximum;
@@ -60,8 +50,8 @@ namespace LeashFramework::Physics {
             static constexpr std::size_t kMaximumCapsules = 4;
             static constexpr std::size_t kMaximumSpheres = 2;
 
-            std::array<Capsule, kMaximumCapsules> capsules{};
-            std::array<Sphere, kMaximumSpheres> spheres{};
+            std::array<ActorShapeSweep::Shape, kMaximumCapsules> capsules{};
+            std::array<ActorShapeSweep::Shape, kMaximumSpheres> spheres{};
             Bounds bounds{};
             std::size_t capsuleCount{};
             std::size_t sphereCount{};

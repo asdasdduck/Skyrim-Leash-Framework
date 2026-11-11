@@ -116,8 +116,10 @@ namespace LeashFramework::UI::SettingsPage {
                 Vector("Local offset (X / Y / Z)", a_settings.offset, "Offset in bone-local coordinates.");
                 Number("Radius", a_settings.radius, "Capsule radius in Skyrim units.", 0.25F, 1.0F);
                 Number("Width", a_settings.width, "Distance between capsule cap centers along the bone's local X axis.", 0.5F, 2.0F);
+                Number("Height", a_settings.height, "Stretches the capsule into a flat-sided rounded slab along the bone's local Z axis. 0 keeps a plain capsule.", 0.5F, 2.0F);
                 a_settings.radius = std::max(a_settings.radius, 0.0F);
                 a_settings.width = std::max(a_settings.width, 0.0F);
+                a_settings.height = std::max(a_settings.height, 0.0F);
             });
         }
 
@@ -145,7 +147,7 @@ namespace LeashFramework::UI::SettingsPage {
                 a_settings.actorBodyCollision = {};
             }
             Toggle("Collide with actors", a_settings.collideWithActors, "Enable rope collision with actor bodies, including the holder and leashed actor.");
-            Note("Capsules follow each bone's local X axis. Offsets are bone-local; width is the distance between cap centers.");
+            Note("Shapes follow each bone's local axes: width along X and height along Z. Offsets are bone-local; a height of 0 gives a plain capsule.");
             if (!a_settings.collideWithActors) {
                 Note("Actor collision is off. You can still edit the shapes below.");
             }
