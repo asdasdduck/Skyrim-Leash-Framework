@@ -53,8 +53,8 @@ namespace LeashFramework::UI {
     struct DebugSettings {
         char parentBone[128]{"Leash1_0"};
         char leashBoneMatch[128]{"Leash1_1"};
-        float minLength{200.0F};
-        float maxLength{300.0F};
+        float minLength{100.0F};
+        float maxLength{200.0F};
         RE::NiPoint3 attachmentOffset{};
         bool holderOwnsLeash{};
         bool standaloneRope{true};

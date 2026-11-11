@@ -16,6 +16,9 @@ namespace LeashFramework {
     namespace {
         constexpr float kReplanInterval = 0.25F;
         constexpr float kGoalMoveThreshold = 64.0F;
+        constexpr float kMinimumGoalMoveThreshold = 16.0F;
+        constexpr float kGoalMoveGapRatio = 0.25F;
+        constexpr float kGoalReplanInterval = 0.1F;
         constexpr float kNormalizedRunSpeed = 2.0F;
         constexpr float kExcessResponseRate = 2.0F;
         constexpr float kNormalizedAcceleration = 4.0F;
@@ -29,6 +32,7 @@ namespace LeashFramework {
         constexpr float kStartPredictionTime = 0.15F;
         constexpr float kIdleReleaseTime = 0.5F;
         constexpr float kRetryDelay = 0.5F;
+        constexpr float kIdleStopRetryDelay = 3.0F;
         constexpr float kStoppedNormalizedSpeed = 0.02F;
         constexpr float kFinalWaypointRadius = 4.0F;
         constexpr float kMinimumAnchorReturnSpeed = 0.15F;
@@ -58,6 +62,7 @@ namespace LeashFramework {
         enum class PullDiagnosticStage : std::uint8_t {
             kCanPullBlocked,
             kTurnHandoffBlocked,
+            kIdleHandoffBlocked,
             kDirectActiveBlocked,
             kControlsBlocked,
             kAttemptingStart,
@@ -171,6 +176,7 @@ namespace LeashFramework {
         motion.hasSample = true;
         motion.movingBlend = std::lerp(motion.movingBlend, motion.moving ? 1.0F : 0.0F, 1.0F - std::exp(-kMovingGapResponseRate * deltaTime));
         a_state.retryDelay = std::max(a_state.retryDelay - deltaTime, 0.0F);
+        a_state.idleStopDelay = std::max(a_state.idleStopDelay - deltaTime, 0.0F);
         const auto distance = std::sqrt(HorizontalDistanceSquared(attachment, goal));
         auto goalDirection = goal - attachment;
         goalDirection.z = 0.0F;
@@ -181,6 +187,16 @@ namespace LeashFramework {
         const auto targetDistance = a_minLength + (a_maxLength - a_minLength) * _settings.movingFollowGap * motion.movingBlend;
         const auto predictedDistance = distance + std::max(motion.velocity.Dot(goalDirection), 0.0F) * kStartPredictionTime;
         const auto formID = actor.GetFormID();
+        // The engine asks an idle to stop once and then waits for the graph's MotionDriven event. Repeating the request
+        // every tick restarts the idle's exit, so that event never arrives.
+        const auto requestIdleStop = [&] {
+            if (!isPlayer && a_state.idleStopDelay <= 0.0F && Movement::InterruptMovementIdle(actor)) {
+                a_state.idleStopDelay = kIdleStopRetryDelay;
+                if (_diagnosticsEnabled) {
+                    SKSE::log::info("[PullDiag] actor={:08X} requested idle stop", formID);
+                }
+            }
+        };
         const auto canUseNativeMovement = followsLeader && Movement::CanConstrainNativeMovement(actor);
         const auto allowNativeMovement = [&] {
             if (canUseNativeMovement && !motion.moving && CanPull(actor)) {
@@ -208,6 +224,13 @@ namespace LeashFramework {
             }
             if (actor.IsAllowRotation()) {
                 LogPullDecision(_diagnosticsEnabled, PullDiagnosticStage::kTurnHandoffBlocked, "waiting for animation-driven turn", actor, distance, a_minLength, a_maxLength);
+                return;
+            }
+            // Taking planner control during an animation-driven idle only lasts until the graph's next AnimationDriven
+            // event parks the controller again, so let the idle hand movement back first.
+            if (!isPlayer && actor.IsAnimationDriven()) {
+                LogPullDecision(_diagnosticsEnabled, PullDiagnosticStage::kIdleHandoffBlocked, "waiting for animation-driven idle", actor, distance, a_minLength, a_maxLength);
+                requestIdleStop();
                 return;
             }
             if (Movement::IsDirectLocomotionActive(actor)) {
@@ -265,12 +288,14 @@ namespace LeashFramework {
             a_state.commandedSpeed = 0.0F;
             if (!Movement::IsDirectLocomotionDriving(actor)) {
                 a_state.stableDirectFrames = 0;
+                requestIdleStop();
                 LogPullDecision(_diagnosticsEnabled, PullDiagnosticStage::kStabilizing, "waiting for temporary movement handoff", actor, distance, a_minLength, a_maxLength);
                 return;
             }
             (void)Movement::DriveDirectLocomotion(actor, actor.GetPosition(), 0.0F);
             if (actor.IsAnimationDriven() || actor.IsAllowRotation()) {
                 a_state.stableDirectFrames = 0;
+                requestIdleStop();
                 LogPullDecision(_diagnosticsEnabled, PullDiagnosticStage::kStabilizing, "waiting for direct locomotion to stabilize", actor, distance, a_minLength, a_maxLength);
                 return;
             }
@@ -282,7 +307,11 @@ namespace LeashFramework {
         }
 
         a_state.replanDelay -= deltaTime;
-        const auto goalMoved = HorizontalDistanceSquared(goal, a_state.lastGoal) >= kGoalMoveThreshold * kGoalMoveThreshold;
+        // The same goal movement is a larger bearing error across a short gap, so corners planned for it go stale sooner.
+        const auto goalMoveThreshold = std::clamp(distance * kGoalMoveGapRatio, kMinimumGoalMoveThreshold, kGoalMoveThreshold);
+        const auto goalMovedSquared = HorizontalDistanceSquared(goal, a_state.lastGoal);
+        const auto goalMoved = goalMovedSquared >= kGoalMoveThreshold * kGoalMoveThreshold ||
+                               (a_state.replanDelay <= kReplanInterval - kGoalReplanInterval && goalMovedSquared >= goalMoveThreshold * goalMoveThreshold);
         const auto* characterController = actor.GetCharController();
         const auto controllerRadius = characterController ? characterController->radius * RE::bhkWorld::GetWorldScaleInverse() : kDefaultPathingRadius;
         const auto actorRadius = std::isfinite(controllerRadius) && controllerRadius > 0.0F ? controllerRadius : kDefaultPathingRadius;
@@ -294,9 +323,16 @@ namespace LeashFramework {
             a_state.replanDelay = kReplanInterval;
         }
 
+        // The planned end point is the goal as it was at plan time. Carry it along with the live goal so the last leg
+        // never steers at, or arrives on, a position the leader has already left.
+        const auto goalDrift = goal - a_state.lastGoal;
+        const auto waypoint = [&](std::size_t a_index) -> RE::NiPoint3 {
+            return a_index + 1 == a_state.path.size() ? a_state.path[a_index] + goalDrift : a_state.path[a_index];
+        };
+
         while (a_state.waypointIndex < a_state.path.size()) {
             const auto waypointRadius = a_state.waypointIndex + 1 < a_state.path.size() ? actorRadius : kFinalWaypointRadius;
-            if (HorizontalDistanceSquared(actor.GetPosition(), a_state.path[a_state.waypointIndex]) > waypointRadius * waypointRadius) {
+            if (HorizontalDistanceSquared(actor.GetPosition(), waypoint(a_state.waypointIndex)) > waypointRadius * waypointRadius) {
                 break;
             }
             ++a_state.waypointIndex;
@@ -320,8 +356,7 @@ namespace LeashFramework {
         auto previousPoint = actorPosition;
         float pathDistance{};
         for (auto index = a_state.waypointIndex; index < a_state.path.size(); ++index) {
-            // Track the live goal for speed control so its movement does not arrive in replan-sized jumps.
-            const auto& point = index + 1 == a_state.path.size() ? goal : a_state.path[index];
+            const auto point = waypoint(index);
             pathDistance += std::sqrt(HorizontalDistanceSquared(previousPoint, point));
             previousPoint = point;
         }
@@ -330,12 +365,21 @@ namespace LeashFramework {
         (void)endDirection.Unitize();
         // The first path segment consumes distance; motion along the last segment adds or removes it, even around a corner.
         const auto followSpeed = motion.velocity.Dot(endDirection);
-        const auto controlDistance = std::max(distance, pathDistance);
+        // Only the path's detour adds to the leash distance. The attachment sits ahead of the actor's root, so the raw
+        // path length overstates a straight leash and would hold the follower inside its target gap.
+        const auto controlDistance = distance + std::max(pathDistance - std::sqrt(HorizontalDistanceSquared(actorPosition, previousPoint)), 0.0F);
         const auto excess = std::max({distance - a_maxLength, attachment.GetDistance(anchor) - a_ropeLength, 0.0F});
-        const auto desiredSpeed = std::max(followSpeed + (controlDistance - targetDistance) * _settings.distanceResponseRate + excess * kExcessResponseRate, 0.0F);
-        const auto runSpeed = actor.GetRunSpeed();
-        const auto speedScale = kNormalizedRunSpeed / (std::isfinite(runSpeed) && runSpeed > 1.0F ? runSpeed : kFallbackRunSpeed);
-        auto normalizedSpeed = std::clamp(desiredSpeed * speedScale, hasLeader ? 0.0F : kMinimumAnchorReturnSpeed, _settings.maximumCatchUpSpeed);
+        const auto correctionSpeed = (controlDistance - targetDistance) * _settings.distanceResponseRate + excess * kExcessResponseRate;
+        const auto actorRunSpeed = actor.GetRunSpeed();
+        const auto runSpeed = std::isfinite(actorRunSpeed) && actorRunSpeed > 1.0F ? actorRunSpeed : kFallbackRunSpeed;
+        const auto walkSpeed = actor.GetWalkSpeed();
+        const auto speedScale = kNormalizedRunSpeed / runSpeed;
+        // Direct-control speed is two-segment: 0-1 spans standing to walk speed and 1-2 spans walk to run speed.
+        // The leader's speed has to convert exactly or the follower trails by a standing error larger than a short leash's band.
+        // The corrective terms stay on the linear scale their gains and braking were tuned against.
+        const auto followCommand = followSpeed <= 0.0F || !std::isfinite(walkSpeed) || walkSpeed <= 1.0F || walkSpeed >= runSpeed ? followSpeed * speedScale :
+                                   followSpeed <= walkSpeed ? followSpeed / walkSpeed : 1.0F + (followSpeed - walkSpeed) / (runSpeed - walkSpeed);
+        auto normalizedSpeed = std::clamp(followCommand + correctionSpeed * speedScale, hasLeader ? 0.0F : kMinimumAnchorReturnSpeed, _settings.maximumCatchUpSpeed);
         float playerCatchUpSpeed{};
         if (isPlayer) {
             float playerEffort{};
@@ -351,7 +395,7 @@ namespace LeashFramework {
                         inputDirection = {moveInput.x * std::cos(heading) + moveInput.y * std::sin(heading), -moveInput.x * std::sin(heading) + moveInput.y * std::cos(heading), 0.0F};
                     }
                     inputDirection.z = 0.0F;
-                    auto pathDirection = a_state.path[a_state.waypointIndex] - actor.GetPosition();
+                    auto pathDirection = waypoint(a_state.waypointIndex) - actorPosition;
                     pathDirection.z = 0.0F;
                     if (inputDirection.Unitize() > 0.001F && pathDirection.Unitize() > 0.001F) {
                         playerEffort = std::clamp(inputDirection.Dot(pathDirection), -1.0F, 1.0F) * inputStrength;
@@ -366,12 +410,12 @@ namespace LeashFramework {
             normalizedSpeed = std::max(forcedSpeed, normalizedSpeed + assist - resistance);
             if (assist > 0.0F) {
                 // Forward effort must close the moving gap even when the follow controller wants to slow down.
-                playerCatchUpSpeed = std::max(followSpeed, 0.0F) * speedScale + assist;
+                playerCatchUpSpeed = std::max(followCommand, 0.0F) + assist;
                 normalizedSpeed = std::max(normalizedSpeed, playerCatchUpSpeed);
             }
         }
         const auto brakingSpeed = std::max(playerCatchUpSpeed,
-            std::max(followSpeed, 0.0F) * speedScale + std::sqrt(2.0F * kNormalizedDeceleration * std::max(controlDistance - arrivalDistance, 0.0F) * speedScale));
+            std::max(followCommand, 0.0F) + std::sqrt(2.0F * kNormalizedDeceleration * std::max(controlDistance - arrivalDistance, 0.0F) * speedScale));
         normalizedSpeed = std::clamp(normalizedSpeed, 0.0F, std::min(brakingSpeed, _settings.maximumCatchUpSpeed + _settings.forwardAssistance));
         a_state.commandedSpeed += std::clamp(normalizedSpeed - a_state.commandedSpeed, -kNormalizedDeceleration * deltaTime, kNormalizedAcceleration * deltaTime);
         a_state.commandedSpeed = std::min(a_state.commandedSpeed, brakingSpeed);
@@ -385,7 +429,7 @@ namespace LeashFramework {
             allowNativeMovement();
             return;
         }
-        const auto& driveTarget = followsLeader && a_state.commandedSpeed <= kStoppedNormalizedSpeed ? actor.GetPosition() : a_state.path[a_state.waypointIndex];
+        const auto driveTarget = followsLeader && a_state.commandedSpeed <= kStoppedNormalizedSpeed ? actorPosition : waypoint(a_state.waypointIndex);
         if (!Movement::DriveDirectLocomotion(actor, driveTarget, a_state.commandedSpeed)) {
             LogPullDecision(_diagnosticsEnabled, PullDiagnosticStage::kDriveFailed, "direct locomotion drive failed", actor, distance, a_minLength, a_maxLength);
             Release(a_state, std::addressof(actor));

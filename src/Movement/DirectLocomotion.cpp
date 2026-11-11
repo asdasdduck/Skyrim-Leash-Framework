@@ -93,6 +93,18 @@ namespace LeashFramework::Movement {
         return controller && IsDriving(*controller);
     }
 
+    // Mirrors the engine's pathing wake-up: an interruptible idle keeps the controller animation-driven
+    // until the forced idle stop makes the behavior graph send MotionDriven.
+    bool InterruptMovementIdle(RE::Actor& a_actor) {
+        auto* process = a_actor.GetActorRuntimeData().currentProcess;
+        bool forceIdleStop{};
+        if (!process || !a_actor.GetGraphVariableBool(RE::FixedStrings::GetSingleton()->bForceIdleStop, forceIdleStop) || !forceIdleStop || a_actor.IsMoving()) {
+            return false;
+        }
+        process->StopCurrentIdle(std::addressof(a_actor), true);
+        return true;
+    }
+
     bool StartDirectLocomotion(RE::Actor& a_actor, bool a_diagnosticsEnabled) {
         auto* controller = GetMovementController(a_actor);
         if (!controller || IsDirectLocomotionActive(a_actor)) {

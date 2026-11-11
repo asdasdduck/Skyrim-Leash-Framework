@@ -52,6 +52,7 @@ namespace LeashFramework {
             float commandedSpeed{};
             float idleTime{};
             float retryDelay{};
+            float idleStopDelay{};
             LeashSide follower{};
             bool active{};
             bool restorePlayerControls{};

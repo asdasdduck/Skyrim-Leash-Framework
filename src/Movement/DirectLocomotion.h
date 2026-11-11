@@ -31,6 +31,7 @@ namespace LeashFramework::Movement {
     void LogDirectLocomotionState(RE::Actor& a_actor, std::string_view a_context);
     [[nodiscard]] bool IsDirectLocomotionActive(const RE::Actor& a_actor);
     [[nodiscard]] bool IsDirectLocomotionDriving(const RE::Actor& a_actor);
+    bool InterruptMovementIdle(RE::Actor& a_actor);
     [[nodiscard]] bool StartDirectLocomotion(RE::Actor& a_actor, bool a_diagnosticsEnabled);
     [[nodiscard]] bool DriveDirectLocomotion(RE::Actor& a_actor, const RE::NiPoint3& a_target, float a_speed);
     void StopDirectLocomotion(RE::Actor& a_actor);
