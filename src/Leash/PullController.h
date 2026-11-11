@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include "../PCH.h"
@@ -53,6 +54,8 @@ namespace LeashFramework {
             float idleTime{};
             float retryDelay{};
             float idleStopDelay{};
+            float settleBestDistance{(std::numeric_limits<float>::max)()};
+            float settleStallTime{};
             LeashSide follower{};
             bool active{};
             bool restorePlayerControls{};

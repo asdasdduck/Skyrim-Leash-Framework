@@ -36,6 +36,10 @@ namespace LeashFramework {
         constexpr float kStoppedNormalizedSpeed = 0.02F;
         constexpr float kFinalWaypointRadius = 4.0F;
         constexpr float kMinimumAnchorReturnSpeed = 0.15F;
+        constexpr float kSettleNormalizedSpeed = 1.0F;
+        constexpr float kSettleBrakeMargin = 2.0F;
+        constexpr float kSettleProgressDistance = 1.0F;
+        constexpr float kSettleStallTime = 1.0F;
         constexpr float kVelocityResponseRate = 20.0F;
         constexpr float kMaximumSampleTime = 0.1F;
         constexpr float kMaximumSampleDisplacement = 128.0F;
@@ -379,7 +383,11 @@ namespace LeashFramework {
         // The corrective terms stay on the linear scale their gains and braking were tuned against.
         const auto followCommand = followSpeed <= 0.0F || !std::isfinite(walkSpeed) || walkSpeed <= 1.0F || walkSpeed >= runSpeed ? followSpeed * speedScale :
                                    followSpeed <= walkSpeed ? followSpeed / walkSpeed : 1.0F + (followSpeed - walkSpeed) / (runSpeed - walkSpeed);
-        auto normalizedSpeed = std::clamp(followCommand + correctionSpeed * speedScale, hasLeader ? 0.0F : kMinimumAnchorReturnSpeed, _settings.maximumCatchUpSpeed);
+        // Proportional correction toward a standing goal decays into a crawl over the last units. Walk the remaining gap
+        // instead, and brake to a point just past arrival so the follower crosses it and releases while still moving.
+        const auto settling = !hasLeader || !motion.moving;
+        auto normalizedSpeed = std::clamp(std::max(followCommand + correctionSpeed * speedScale, settling ? kSettleNormalizedSpeed : 0.0F), hasLeader ? 0.0F : kMinimumAnchorReturnSpeed,
+            _settings.maximumCatchUpSpeed);
         float playerCatchUpSpeed{};
         if (isPlayer) {
             float playerEffort{};
@@ -415,14 +423,22 @@ namespace LeashFramework {
             }
         }
         const auto brakingSpeed = std::max(playerCatchUpSpeed,
-            std::max(followCommand, 0.0F) + std::sqrt(2.0F * kNormalizedDeceleration * std::max(controlDistance - arrivalDistance, 0.0F) * speedScale));
+            std::max(followCommand, 0.0F) +
+                std::sqrt(2.0F * kNormalizedDeceleration * (std::max(controlDistance - arrivalDistance, 0.0F) + (settling ? kSettleBrakeMargin : 0.0F)) * speedScale));
         normalizedSpeed = std::clamp(normalizedSpeed, 0.0F, std::min(brakingSpeed, _settings.maximumCatchUpSpeed + _settings.forwardAssistance));
         a_state.commandedSpeed += std::clamp(normalizedSpeed - a_state.commandedSpeed, -kNormalizedDeceleration * deltaTime, kNormalizedAcceleration * deltaTime);
         a_state.commandedSpeed = std::min(a_state.commandedSpeed, brakingSpeed);
         // Keep ownership while the moving gap contracts, rather than restarting halfway through settling.
         const auto settlingGap = !motion.moving && motion.movingBlend > 0.01F;
         a_state.idleTime = a_state.commandedSpeed <= kStoppedNormalizedSpeed && !settlingGap ? a_state.idleTime + deltaTime : 0.0F;
-        if ((!followsLeader || !motion.moving) && a_state.idleTime >= kIdleReleaseTime) {
+        // The walk-in speed never decays on its own, so a follower that cannot get closer has to be let go explicitly.
+        if (settling && distance > a_state.settleBestDistance - kSettleProgressDistance) {
+            a_state.settleStallTime += deltaTime;
+        } else {
+            a_state.settleBestDistance = settling ? distance : (std::numeric_limits<float>::max)();
+            a_state.settleStallTime = 0.0F;
+        }
+        if ((!followsLeader || !motion.moving) && (a_state.idleTime >= kIdleReleaseTime || a_state.settleStallTime >= kSettleStallTime)) {
             LogPullDecision(_diagnosticsEnabled, PullDiagnosticStage::kWaitingForSeparation, "waiting for room to follow", actor, distance, a_minLength, a_maxLength);
             Release(a_state, std::addressof(actor), true);
             a_state.retryDelay = kRetryDelay;
