@@ -44,7 +44,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
 
     SKSE::log::info("{} loading", SKSE::PluginDeclaration::GetSingleton()->GetName());
 
-    SKSE::AllocTrampoline(1 << 12);
+    SKSE::AllocTrampoline(1 << 7);
 
     const auto* papyrus = SKSE::GetPapyrusInterface();
     if (!papyrus || !papyrus->Register(LeashFramework::Papyrus::Register)) {
