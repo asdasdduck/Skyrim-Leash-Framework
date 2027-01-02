@@ -7,6 +7,7 @@
 #include "../PCH.h"
 #include "../Physics/SimulationSettings.h"
 #include "../Recovery/ForcedRecoveryController.h"
+#include "../VR/YankDetector.h"
 #include "LeashDefinition.h"
 #include "LeashEnd.h"
 #include "LeashRope.h"
@@ -72,6 +73,10 @@ namespace LeashFramework {
         void Invalidate();
         void LogExceeded(float a_distance);
         [[nodiscard]] bool UpdateFollower(const Roles<EndSample>& a_roles, const TickContext& a_context);
+        // Returns true when the player's yank knocks the leashed actor down
+        bool UpdateYank(const PerSide<EndSample>& a_ends, const TickContext& a_context);
+        [[nodiscard]] bool LimitsFollowerMovement() const;
+        void ClearMovementConstraints();
         void UpdateLeaderConstraint(const PerSide<EndSample>& a_ends, const PreparedLean& a_lean, const RE::NiPoint3& a_holderAnchor, bool a_forcedRecoveryActive);
         [[nodiscard]] RE::NiPoint3 GetLeanReachLimit(const EndSample& a_leashedEnd, const RE::NiPoint3& a_anchor) const;
 
@@ -87,6 +92,8 @@ namespace LeashFramework {
         Recovery::ForcedRecoveryController::State _recoveryState;
         Animation::PullPoseController::State _pullPoseState;
         RE::MovementControllerNPC* _leaderMovementBinding{};
+        RE::MovementControllerNPC* _vrPlayerMovementBinding{};
+        VR::YankDetector _yankDetector;
         LeashTeleportController::State _teleportState;
         bool _exceeded{};
     };

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <glaze/glaze.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "../Movement/LeashMovementConstraint.h"
 #include "../Physics/SimulationSettings.h"
 #include "../Recovery/ForcedRecoveryController.h"
+#include "../VR/VRSettings.h"
 
 template <>
 struct glz::meta<RE::NiPoint3> {
@@ -104,6 +106,7 @@ namespace LeashFramework::UI {
         Movement::HolderMovementSettings holderMovement;
         Recovery::ForcedRecoverySettings recovery;
         LeashTeleportSettings teleport;
+        std::optional<VR::VRSettings> vr;  // Only set in VR, so it never shows up in flat-screen menus or files
         DebugSettings debug;
     };
 }

@@ -25,6 +25,17 @@ namespace LeashFramework::UI::SettingsPage {
                     });
                 },
                 [&] {
+                    if (a_settings.vr) {
+                        SettingsPanel("VR", "How leashes feel in the headset.", *a_settings.vr, [](auto& vr) {
+                            Toggle("Stop leashed player at leash length", vr.limitPlayerMovement,
+                                "A leashed player can move freely up to the end of the leash and is stopped there, instead of being pulled.");
+                            Toggle("Yank leashed NPCs", vr.enableYank, "Jerk a leash you hold away from the leashed NPC to pull them off their feet.");
+                            ImGuiMCP::BeginDisabled(!vr.enableYank);
+                            Slider("Yank hand speed", vr.yankHandSpeed, 50.0F, 1000.0F, "How fast your hand has to move for a yank. Lower values trigger more easily.", "%.0f units/s");
+                            Slider("Yank strength", vr.yankStrength, 0.0F, 3.0F, "How hard a yank pulls.", "%.2fx");
+                            ImGuiMCP::EndDisabled();
+                        });
+                    }
                     SettingsPanel("Teleport recovery", "Let NPC holders bring separated actors back after a short delay.", a_settings.teleport, [](auto& teleport) {
                         Slider("Grace period", teleport.gracePeriod, 0.0F, 30.0F, "How long separation must persist before an eligible NPC holder teleports the leashed actor.", "%.2f s");
                         Number("Player: extra distance", teleport.playerDistance, "Allowed distance beyond maximum leash length before an NPC holder teleports a leashed, AI-driven player.", 10.0F, 100.0F, "%.1f units");

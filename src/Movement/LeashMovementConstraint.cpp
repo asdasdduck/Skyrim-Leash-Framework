@@ -49,6 +49,7 @@ namespace LeashFramework::Movement {
 
         REL::Relocation<void (*)(RE::MovementControllerNPC*, float, NativeMovementOutput&)> originalMovement;
         REL::Relocation<void (*)(RE::Actor*, float, RE::NiPoint3&, RE::NiPoint3&)> originalNPCMovement;
+        REL::Relocation<void (*)(RE::Actor*, float, RE::NiPoint3&, RE::NiPoint3&)> originalVRPlayerMovement;
         std::shared_mutex boundaryMutex;
         std::unordered_map<const RE::MovementControllerNPC*, std::vector<BoundarySample>> boundaries;
         std::atomic_size_t boundaryCount{};
@@ -195,8 +196,7 @@ namespace LeashFramework::Movement {
             }
         }
 
-        void FilterNPCMovement(RE::Actor* a_actor, float a_deltaTime, RE::NiPoint3& a_translation, RE::NiPoint3& a_rotation) {
-            originalNPCMovement(a_actor, a_deltaTime, a_translation, a_rotation);
+        void FilterDisplacement(RE::Actor* a_actor, float a_deltaTime, RE::NiPoint3& a_translation, const RE::NiPoint3& a_rotation) {
             if (boundaryCount.load(std::memory_order_relaxed) == 0 || !std::isfinite(a_deltaTime) || a_deltaTime <= 0.0F ||
                 !IsFinite(a_translation) || !IsFinite(a_rotation)) {
                 return;
@@ -208,7 +208,7 @@ namespace LeashFramework::Movement {
             }
             const std::shared_lock lock{boundaryMutex};
             const auto entry = boundaries.find(controller);
-            if (entry == boundaries.end() || entry->second.front().player) {
+            if (entry == boundaries.end() || (entry->second.front().player && !REL::Module::IsVR())) {
                 return;
             }
 
@@ -237,6 +237,16 @@ namespace LeashFramework::Movement {
             a_translation.x = displacement.x;
             a_translation.y = displacement.y;
         }
+
+        void FilterNPCMovement(RE::Actor* a_actor, float a_deltaTime, RE::NiPoint3& a_translation, RE::NiPoint3& a_rotation) {
+            originalNPCMovement(a_actor, a_deltaTime, a_translation, a_rotation);
+            FilterDisplacement(a_actor, a_deltaTime, a_translation, a_rotation);
+        }
+
+        void FilterVRPlayerMovement(RE::Actor* a_actor, float a_deltaTime, RE::NiPoint3& a_translation, RE::NiPoint3& a_rotation) {
+            originalVRPlayerMovement(a_actor, a_deltaTime, a_translation, a_rotation);
+            FilterDisplacement(a_actor, a_deltaTime, a_translation, a_rotation);
+        }
     }  // namespace
 
     HolderMovementSettings GetHolderMovementSettings() {
@@ -257,6 +267,11 @@ namespace LeashFramework::Movement {
         originalMovement = vtable.write_vfunc(0x7, FilterMovement);
         REL::Relocation<std::uintptr_t> npcVtable{RE::VTABLE_Character[0]};
         originalNPCMovement = npcVtable.write_vfunc(REL::Module::IsVR() ? 0x11C : 0x11A, FilterNPCMovement);
+        if (REL::Module::IsVR()) {
+            // The VR thumbstick moves the player without going through the movement controller
+            REL::Relocation<std::uintptr_t> playerVtable{RE::VTABLE_PlayerCharacter[0]};
+            originalVRPlayerMovement = playerVtable.write_vfunc(0x11C, FilterVRPlayerMovement);
+        }
         installed = true;
         SKSE::log::info("Installed player controller and NPC movement constraints");
     }
