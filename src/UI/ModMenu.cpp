@@ -31,6 +31,7 @@ namespace LeashFramework::UI::ModMenu {
                 .holderMovement = Movement::GetHolderMovementSettings(),
                 .recovery = manager.GetRecoverySettings(),
                 .teleport = manager.GetTeleportSettings(),
+                .vr = REL::Module::IsVR() ? std::optional{VR::GetSettings()} : std::nullopt,
                 .debug = DebugPage::GetSettings()};
         }
 
@@ -42,6 +43,7 @@ namespace LeashFramework::UI::ModMenu {
             Movement::SetHolderMovementSettings(a_settings.holderMovement);
             manager.SetRecoverySettings(a_settings.recovery);
             manager.SetTeleportSettings(a_settings.teleport);
+            VR::SetSettings(a_settings.vr.value_or(VR::VRSettings{}));
             Hooks::FrameHook::SetSettings(a_settings.frameHook);
             DebugPage::SetSettings(a_settings.debug);
         }

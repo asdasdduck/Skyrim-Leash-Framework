@@ -1,11 +1,14 @@
 #include "LeashInstance.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
 #include "../Movement/DirectLocomotion.h"
 #include "../Movement/LeashMovementConstraint.h"
 #include "../PCH.h"
+#include "../VR/VRSettings.h"
 
 namespace LeashFramework {
     namespace {
@@ -21,6 +24,12 @@ namespace LeashFramework {
             }
             const auto* worldSpace = a_first->GetRuntimeData().worldSpace;
             return worldSpace && worldSpace == a_second->GetRuntimeData().worldSpace;
+        }
+
+        // Whether the player's arm moves this node, either directly or through something held
+        [[nodiscard]] bool IsHandHeld(const RE::NiAVObject* a_node) {
+            constexpr std::array kHandHeldNames{"Hand"sv, "Finger"sv, "Forearm"sv, "UpperArm"sv, "Weapon"sv, "WEAPON"sv, "Shield"sv, "SHIELD"sv, "Wand"sv, "Controller"sv};
+            return a_node && std::ranges::any_of(kHandHeldNames, [&](std::string_view a_name) { return std::string_view{a_node->name}.contains(a_name); });
         }
     }  // namespace
 
@@ -100,7 +109,7 @@ namespace LeashFramework {
     bool LeashInstance::ReleaseRecovery() { return _recoveryController.Release(_recoveryState); }
 
     bool LeashInstance::ReleaseControl() {
-        Movement::ClearLeashMovementConstraint(_leaderMovementBinding);
+        ClearMovementConstraints();
         const auto releasedPull = ReleasePull();
         const auto releasedRecovery = ReleaseRecovery();
         _pullPoseController.Reset(_pullPoseState);
@@ -137,7 +146,8 @@ namespace LeashFramework {
         }
         LogExceeded(ends->leashed.attachment.GetDistance(ends->holder.attachment));
 
-        const auto forcedRecoveryActive = UpdateFollower(Orient(*ends, _definition.follower), a_context);
+        const auto yankedDown = UpdateYank(*ends, a_context);
+        const auto forcedRecoveryActive = UpdateFollower(Orient(*ends, _definition.follower), a_context) || yankedDown;
 
         // The holder's lean is already final because its own leash ticks before this one
         const auto holderAnchor = a_context.poses.Pose(ends->holder);
@@ -164,12 +174,40 @@ namespace LeashFramework {
         }
         const auto forcedRecoveryActive = allowForcedRecovery &&
                                           _recoveryController.Update(_recoveryState, _definition.follower, a_roles, _definition.maxLength, a_context.deltaTime, IsRagdollEnabled());
-        if (forcedRecoveryActive || !a_context.allowFollowerControl) {
+        const auto limitMovement = LimitsFollowerMovement();
+        if (limitMovement && !forcedRecoveryActive) {
+            // Locomotion can't drive the VR player, so they get stopped at the end of the leash and keep their controls
+            Movement::UpdateLeaderMovementConstraint(_vrPlayerMovementBinding, follower, a_roles.follower.attachment, a_roles.leader.attachment, std::min(_rope.GetLength(), _definition.maxLength), true);
+        } else {
+            Movement::ClearLeashMovementConstraint(_vrPlayerMovementBinding);
+        }
+        if (forcedRecoveryActive || limitMovement || !a_context.allowFollowerControl) {
             _pullController.Release(_pullState, &follower);
         } else {
             _pullController.Update(_pullState, _definition.follower, a_roles, _rope.GetLength(), _definition.minLength, _definition.maxLength, a_context.deltaTime);
         }
         return forcedRecoveryActive;
+    }
+
+    bool LeashInstance::UpdateYank(const PerSide<EndSample>& a_ends, const TickContext& a_context) {
+        const auto* holder = a_ends.holder.actor;
+        if (!REL::Module::IsVR() || !VR::GetSettings().enableYank || !a_context.allowForcedRecovery || !a_context.allowFollowerControl || _definition.follower != LeashSide::kLeashed ||
+            _definition.HolderOwnsMesh() || !holder || !holder->IsPlayerRef() || !IsHandHeld(a_ends.holder.node) || a_ends.leashed.actor->IsDead(true)) {
+            _yankDetector.Reset();
+            return false;
+        }
+        const auto yank = _yankDetector.Update(a_ends, a_context.deltaTime);
+        return yank && _recoveryController.StartYank(_recoveryState, *a_ends.leashed.actor, *yank);
+    }
+
+    bool LeashInstance::LimitsFollowerMovement() const {
+        const auto follower = _actors[_definition.follower].get();
+        return REL::Module::IsVR() && VR::GetSettings().limitPlayerMovement && follower && follower->IsPlayerRef();
+    }
+
+    void LeashInstance::ClearMovementConstraints() {
+        Movement::ClearLeashMovementConstraint(_leaderMovementBinding);
+        Movement::ClearLeashMovementConstraint(_vrPlayerMovementBinding);
     }
 
     void LeashInstance::UpdateLeaderConstraint(const PerSide<EndSample>& a_ends, const PreparedLean& a_lean, const RE::NiPoint3& a_holderAnchor, bool a_forcedRecoveryActive) {
@@ -200,14 +238,16 @@ namespace LeashFramework {
     }
 
     void LeashInstance::FreezeSimulation() {
-        Movement::ClearLeashMovementConstraint(_leaderMovementBinding);
+        ClearMovementConstraints();
+        _yankDetector.Reset();
         _rope.Freeze();
         _pullController.ResetMotion(_pullState);
         _pullPoseController.Freeze(_pullPoseState);
     }
 
     void LeashInstance::ResetSimulation() {
-        Movement::ClearLeashMovementConstraint(_leaderMovementBinding);
+        ClearMovementConstraints();
+        _yankDetector.Reset();
         _rope.ResetSimulation();
         _pullController.ResetMotion(_pullState);
         _pullPoseController.Reset(_pullPoseState);

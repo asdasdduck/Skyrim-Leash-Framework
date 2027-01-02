@@ -44,7 +44,7 @@ namespace LeashFramework::Recovery {
         }
 
         REL::Relocation<std::uintptr_t> npcCall{REL::VariantID(36370, 37361, 0x5E1F10), REL::VariantOffset(0x59, 0x6F, 0x59)};
-        REL::Relocation<std::uintptr_t> playerCall{REL::VariantID(39375, 40447, 0x6BEC10), REL::VariantOffset(0x7B8, AE_OFFSET(0xD31, 0xD2A), 0x808)};
+        REL::Relocation<std::uintptr_t> playerCall{REL::VariantID(39375, 40447, 0x6BEC10), REL::VariantOffset(0x7B8, AE_OFFSET(0xD31, 0xD2A), 0x804)};
         constexpr std::array<std::uint8_t, 5> expectedNPCSE{0xE8, 0x12, 0x40, 0x0A, 0x00};
         constexpr std::array<std::uint8_t, 5> expectedPlayerSE{0xE8, 0xC3, 0xEB, 0xFD, 0xFF};
         constexpr std::array<std::uint8_t, 5> expectedNPCAE{0xE8, 0xDC, 0x64, 0x0A, 0x00};
